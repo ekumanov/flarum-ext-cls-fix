@@ -20,6 +20,7 @@ This extension fixes CLS for inline post images by reserving the right amount of
 
 - **Zero layout shift on inline post images** — every image gets a correctly-sized placeholder before it loads.
 - **No jump when a discussion loads its next page of posts** — the next page is requested early enough that it arrives before the bottom of the stream is on screen.
+- **No jump when you scroll deep into a long discussion** — posts you have already read stay in the DOM instead of being unloaded out from under you.
 - **Self-healing dimension cache** — the first visitor to a page reports the real image sizes back to your server; everyone after them gets a perfect placeholder.
 - **No configuration** — install, enable, done. No admin settings, no permissions to grant.
 - **No background workers required** — does not use Flarum's queue or scheduler. Works on any host, including shared hosting.
@@ -164,6 +165,26 @@ fetched, just sooner.
 
 Measured on a mobile viewport (412x823, 4x CPU throttle, 150ms latency) reading a
 40-post-per-load discussion: **CLS 0.897 before, 0.018 after.**
+
+### Keeping loaded posts in the stream
+
+Scrolling deep into a discussion makes core unload the posts two pages back:
+`PostStreamState#_loadNext` moves `visibleStart` forward and those nodes are removed.
+Core wraps the redraw in `anchorScroll`, but the correction lands after the intermediate
+layout, so the browser still records the movement — a layout shift of ~1.0 every two pages,
+and a visible jump that costs the reader their place.
+
+`js/src/forum/postStreamKeepLoaded.js` overrides `_loadNext` (by module path — the state is
+lazy-loaded, and the override has to be on the prototype before a stream is constructed,
+because the constructor throttle-binds the method) with core's own implementation minus the
+unload block. Those posts are already fetched and rendered; leaving them costs no requests.
+
+Above `MAX_LOADED_POSTS` (200, ten pages) the override hands back to core, so a very long
+thread still cannot grow the DOM without bound. On a 752-post thread that means core trims
+roughly every 180 posts instead of every 40.
+
+Measured on a mobile viewport reading an 85-post discussion end to end, against
+Flarum 2.0.0-rc.8: **CLS 1.018 before, 0.018 after.**
 
 ### Client-side reporter
 
