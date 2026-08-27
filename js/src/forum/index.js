@@ -1,6 +1,9 @@
 import app from 'flarum/forum/app';
+import extendPostStreamLoadAhead from './postStreamLoadAhead';
 
 app.initializers.add('ekumanov/flarum-ext-cls-fix', () => {
+    extendPostStreamLoadAhead();
+
     const PROCESSED = 'clsProcessed';
     const reported = new Set();
     const queue = [];

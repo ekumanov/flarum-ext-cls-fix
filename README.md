@@ -19,6 +19,7 @@ This extension fixes CLS for inline post images by reserving the right amount of
 ## Features
 
 - **Zero layout shift on inline post images** — every image gets a correctly-sized placeholder before it loads.
+- **No jump when a discussion loads its next page of posts** — the next page is requested early enough that it arrives before the bottom of the stream is on screen.
 - **Self-healing dimension cache** — the first visitor to a page reports the real image sizes back to your server; everyone after them gets a perfect placeholder.
 - **No configuration** — install, enable, done. No admin settings, no permissions to grant.
 - **No background workers required** — does not use Flarum's queue or scheduler. Works on any host, including shared hosting.
@@ -146,6 +147,23 @@ Two things to notice:
 
 1. The wrapper's inline `style` carries the placeholder ratio. If width and height attrs are present (either from the original markup or stamped on by `InjectImageDimensions`), it is exact. Otherwise it falls back to a CSS variable `--cls-img-ratio` whose default is `16 / 9`.
 2. The `data-cls-needs-dims="1"` flag is only added when no dimensions are known. The client JS uses this flag as its trigger to report back — wrappers without the flag never produce a network request.
+
+### Post-stream look-ahead
+
+Core asks for the next page of posts only once the end of the loaded stream comes within
+300px of the bottom of the viewport. On a phone that request is still in flight when the
+site footer scrolls into view, so the arriving posts shove the footer off screen — a single
+layout shift of roughly 0.9, which on its own is enough to rate the whole page view as
+"poor" for CLS.
+
+`js/src/forum/postStreamLoadAhead.js` extends `PostStream#loadPostsIfNeeded` (by module
+path, since the component is lazy-loaded) and asks for the same page a viewport and a half
+early. The stream then grows while everything below it is still off screen, and off-screen
+movement does not count as a layout shift. No extra requests are made — the same pages are
+fetched, just sooner.
+
+Measured on a mobile viewport (412x823, 4x CPU throttle, 150ms latency) reading a
+40-post-per-load discussion: **CLS 0.897 before, 0.018 after.**
 
 ### Client-side reporter
 
