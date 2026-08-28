@@ -166,6 +166,11 @@ fetched, just sooner.
 Measured on a mobile viewport (412x823, 4x CPU throttle, 150ms latency) reading a
 40-post-per-load discussion: **CLS 0.897 before, 0.018 after.**
 
+Reported upstream as [flarum/framework#5007](https://github.com/flarum/framework/issues/5007).
+This cannot clash with a fix in core: it only adds a call core makes itself, it runs after
+core's own check, and `loadPage` increments `pagesLoading` synchronously — so once core asks
+for the page first, this becomes a no-op.
+
 ### Keeping loaded posts in the stream
 
 Scrolling deep into a discussion makes core unload the posts two pages back:
@@ -182,6 +187,14 @@ unload block. Those posts are already fetched and rendered; leaving them costs n
 Above `MAX_LOADED_POSTS` (200, ten pages) the override hands back to core, so a very long
 thread still cannot grow the DOM without bound. On a 752-post thread that means core trims
 roughly every 180 posts instead of every 40.
+
+Reported upstream as [flarum/framework#5008](https://github.com/flarum/framework/issues/5008).
+Because this one *replaces* a core method, it refuses to install itself unless core's method
+still matches the copy: `util/coreTrimMatches.js` runs core's `_loadNext` and ours against
+identical stub states and compares what they did — same page requested, same window end, no
+state core writes that we would not maintain, and the trim as the only difference. If core
+fixes #5008 — by dropping the trim, by making it shift-free, or by changing the method's shape
+— the check fails and this file quietly does nothing, leaving core's fix in charge.
 
 Measured on a mobile viewport reading an 85-post discussion end to end, against
 Flarum 2.0.0-rc.8: **CLS 1.018 before, 0.018 after.**
