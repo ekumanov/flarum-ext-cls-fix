@@ -83,6 +83,32 @@ app.initializers.add('ekumanov/flarum-ext-cls-fix', () => {
         img.addEventListener('error', onError, { once: true });
     }
 
+    // Opt-in unwrapped mode: the <img> carries the flags itself. On load the
+    // 16/9 placeholder class comes off, so the image settles at its natural
+    // ratio (capped at natural width by max-width/height:auto in CSS), and the
+    // measured dims are reported exactly as in the wrapped mode.
+    function processBare(img) {
+        if (img.dataset[PROCESSED]) return;
+        img.dataset[PROCESSED] = '1';
+
+        const settle = () => {
+            const w = img.naturalWidth;
+            const h = img.naturalHeight;
+            if (w > 0 && h > 0) {
+                img.classList.remove('cls-img--pending');
+                maybeReportDims(img, img, w, h);
+            }
+        };
+
+        if (img.complete && img.naturalWidth > 0) {
+            settle();
+            return;
+        }
+
+        img.addEventListener('load', settle, { once: true });
+        img.addEventListener('error', () => img.classList.add('cls-img--error'), { once: true });
+    }
+
     function processSubtree(root) {
         if (root.nodeType !== 1) return;
         if (root.classList && root.classList.contains('cls-img-wrap')) {
@@ -90,6 +116,16 @@ app.initializers.add('ekumanov/flarum-ext-cls-fix', () => {
         }
         if (root.querySelectorAll) {
             root.querySelectorAll('.cls-img-wrap').forEach(processWrap);
+        }
+        processBareSubtree(root);
+    }
+
+    function processBareSubtree(root) {
+        if (root.classList && root.classList.contains('cls-img--bare')) {
+            processBare(root);
+        }
+        if (root.querySelectorAll) {
+            root.querySelectorAll('img.cls-img--bare').forEach(processBare);
         }
     }
 

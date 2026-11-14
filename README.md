@@ -22,7 +22,7 @@ This extension fixes CLS for inline post images by reserving the right amount of
 - **No jump when a discussion loads its next page of posts** — the next page is requested early enough that it arrives before the bottom of the stream is on screen.
 - **No jump when you scroll deep into a long discussion** — posts you have already read stay in the DOM instead of being unloaded out from under you.
 - **Self-healing dimension cache** — the first visitor to a page reports the real image sizes back to your server; everyone after them gets a perfect placeholder.
-- **No configuration** — install, enable, done. No admin settings, no permissions to grant.
+- **No configuration** — install, enable, done. No permissions to grant. There is one optional setting, [unwrapped images](#lightbox-and-gallery-extensions-optional-unwrapped-images-mode), which is off by default and only needed if you use a lightbox or gallery extension.
 - **No background workers required** — does not use Flarum's queue or scheduler. Works on any host, including shared hosting.
 - **Works alongside FoF Upload, rich embeds, and other image extensions** — images that already declare their size are used as-is. Nothing is re-rendered.
 - **Cloudflare-friendly** — client-side reporting is throttled (one request at a time, 150 ms apart) and self-suppresses on `429` / `503` so it cannot trigger rate limits.
@@ -67,6 +67,40 @@ composer update ekumanov/flarum-ext-cls-fix
 php flarum migrate
 php flarum cache:clear
 ```
+
+## Lightbox and gallery extensions (optional "unwrapped images" mode)
+
+By default, CLS Fix places every post image inside a small wrapper element (`<span class="cls-img-wrap">`) that holds the image's space while it loads. Some lightbox and gallery extensions look at how images sit next to each other in a post. They don't expect that wrapper.
+
+For example, with [Fancybox](https://github.com/flectar/flarum-ext-fancybox) and the default mode, clicking an image still opens the lightbox, but images on consecutive lines are no longer combined into an in-post carousel.
+
+If that matters to you, turn on **Unwrapped images** in **Admin → Extensions → CLS Fix**. Images are then rendered as a plain `<img>` with no wrapper, and space is still reserved before they load:
+
+- **Size known** (from the post, FoF Upload or the dimension cache): the `<img>` gets `width` and `height` attributes. Browsers reserve the box from those attributes before the file arrives.
+- **Size not known yet**: the `<img>` is shown at full column width with a 16/9 placeholder until it loads, then settles at its real size. The size is reported back exactly as in the default mode, so the next visitor gets an exact placeholder.
+
+### Enabling it
+
+1. **Admin → Extensions → CLS Fix**, tick **Unwrapped images**, save. The post formatter is rebuilt automatically when you save.
+2. Run `php flarum cache:clear`, and purge your CDN or page cache if you use one, so pages that were already cached pick up the new markup.
+
+To go back, untick the setting and repeat step 2. Turning it off restores exactly the default markup.
+
+### Why it is off by default
+
+The default mode is what CLS Fix has always shipped. Changing it for everyone on update would change the HTML of every image in every post on forums that never asked for it. Custom CSS, themes or extensions that target `.cls-img-wrap` would stop matching without warning.
+
+Keeping the new mode opt-in means updating CLS Fix changes nothing for an existing forum. The test suite pins this: with the setting off, the rendered output must match the previous release byte for byte.
+
+### Things to know before turning it on
+
+- **Anything that styles `.cls-img-wrap` stops applying.** If your custom CSS, theme or another extension targets that class, move those rules to `img.cls-img` first.
+- **Cached pages keep the old markup until they're cleared.** This is harmless: both modes' styles and scripts are always loaded, so old and new markup can coexist. But clear your caches if you want every page to switch at once.
+- **First view of a brand-new image behaves as before.** Until an image's size has been reported, the reserved box is a 16/9 guess, and it adjusts once when the image loads. This is the same one-time adjustment as in the default mode.
+- **A wrong cached size shows differently.** In the default mode, the image is fitted inside the reserved box. In unwrapped mode, the image takes its true shape when it loads. Wrong cached sizes are rare, and only an admin can change an established entry; see *Security model*.
+- **Tested with** [Fancybox](https://github.com/flectar/flarum-ext-fancybox) 3.0 (lightbox, paging through a post's images, in-post carousels) and [Post Galleries](https://github.com/datitisev/flarum-post-galleries) 2.0 (galleries form). Both need this mode: with the default wrapper, Fancybox carousels and Post Galleries galleries don't form. Other extensions haven't been tested. If one still misbehaves, please open an issue.
+
+If Fancybox or Post Galleries is enabled while this setting is off, the CLS Fix settings page shows a reminder to turn it on.
 
 ## How it works (engineering details)
 
@@ -149,6 +183,21 @@ Two things to notice:
 1. The wrapper's inline `style` carries the placeholder ratio. If width and height attrs are present (either from the original markup or stamped on by `InjectImageDimensions`), it is exact. Otherwise it falls back to a CSS variable `--cls-img-ratio` whose default is `16 / 9`.
 2. The `data-cls-needs-dims="1"` flag is only added when no dimensions are known. The client JS uses this flag as its trigger to report back — wrappers without the flag never produce a network request.
 
+With **Unwrapped images** turned on, a second template is used instead, and there is no wrapper at all:
+
+```html
+<!-- size known -->
+<img loading="lazy" src="…" class="cls-img cls-img--bare" width="1200" height="800">
+<!-- size not known yet -->
+<img loading="lazy" src="…" class="cls-img cls-img--bare cls-img--pending" data-cls-needs-dims="1">
+```
+
+Browsers map the `width`/`height` attributes to `aspect-ratio: auto 1200 / 800`, so the box is reserved before load. The stylesheet's `max-width: 100%; height: auto` keeps it responsive and never upscales it.
+
+An unloaded `<img>` with no size ignores `aspect-ratio` and collapses to 0×0. So `.cls-img--pending` also sets `width: 100%` alongside the 16/9 ratio, and the JS removes that class once the image has loaded.
+
+The template is chosen when the formatter is compiled, so saving the setting rebuilds the formatter (`Listener\RebuildFormatterOnToggle`).
+
 ### Post-stream look-ahead
 
 Core asks for the next page of posts only once the end of the loaded stream comes within
@@ -201,7 +250,7 @@ Flarum 2.0.0-rc.8: **CLS 1.018 before, 0.018 after.**
 
 ### Client-side reporter
 
-`js/src/forum/index.js` watches for `.cls-img-wrap[data-cls-needs-dims="1"]` elements. When an image inside one finishes loading, it reads `naturalWidth` and `naturalHeight` and posts them to the server.
+`js/src/forum/index.js` watches for `.cls-img-wrap[data-cls-needs-dims="1"]` elements, and for `img.cls-img--bare[data-cls-needs-dims="1"]` in unwrapped mode. When the image finishes loading, it reads `naturalWidth` and `naturalHeight` and posts them to the server.
 
 Several layers of throttling and back-pressure:
 

@@ -42,3 +42,37 @@
     // Hide alt text bleed before the image arrives.
     color: transparent;
 }
+
+// ---------------------------------------------------------------------------
+// Opt-in "unwrapped images" mode (admin setting, OFF by default).
+// Every rule below is scoped to .cls-img--bare / .cls-img--pending, classes
+// that only the unwrapped template emits, so in the default mode these rules
+// match nothing.
+// ---------------------------------------------------------------------------
+
+img.cls-img--bare {
+    display: block;
+    max-width: 100%;
+    // With width/height attributes present, height:auto lets the browser
+    // derive the box from `aspect-ratio: auto w / h` (mapped from the
+    // attributes), so space is reserved before load and the image never
+    // upscales past its natural width.
+    height: auto;
+    background-color: rgba(127, 127, 127, 0.08);
+    border-radius: 4px;
+}
+
+// Dimensions unknown: an unloaded <img> with no size ignores aspect-ratio and
+// collapses to 0×0, so give it the full column width at the 16/9 default.
+// JS removes this class once the image has loaded.
+img.cls-img--bare.cls-img--pending {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+    // Hide alt text bleed before the image arrives.
+    color: transparent;
+}
+
+img.cls-img--bare.cls-img--error {
+    background-color: rgba(220, 53, 69, 0.06);
+}
