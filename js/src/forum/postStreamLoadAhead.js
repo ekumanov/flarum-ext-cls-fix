@@ -7,10 +7,22 @@ import { extend } from 'flarum/common/extend';
  * shove the footer off screen — a single ~0.9 layout shift, which on its own is
  * enough to make the whole page view "poor" for CLS.
  *
- * Asking for the same page a viewport and a half earlier makes the stream grow
- * while everything below it is still off screen, and off-screen movement costs
- * nothing. No extra requests: the same pages are fetched, just sooner.
- * Reported as flarum/framework#5007.
+ * Asking for the same page four viewports earlier makes the stream grow while
+ * everything below it is still off screen, and off-screen movement costs
+ * nothing. The same pages are fetched, just sooner; at most the reader stops
+ * before reaching a page we already asked for. Reported as flarum/framework#5007.
+ *
+ * Why four and not less: a reader who flings through a long thread on a slow
+ * phone overtakes a short look-ahead and lands on loading placeholders. When
+ * that page arrives, every placeholder above the screen grows to its post's
+ * real height, and core's `anchorScroll` (which holds the *top of the stream*
+ * still, not what is on screen) undoes the browser's own scroll anchoring —
+ * the reader is thrown back several posts, a layout shift of up to 1.0. This
+ * was caught on a real Android phone (Redmi 9A, Chrome 155). In a fling probe
+ * (360x724, 600ms latency) total shift fell from 2.15 to 0.65 on one thread and
+ * from 3.1–4.0 to 1.08 on another going from 1.5 to 4 viewports; 6 and 8 gained
+ * nothing more. Anchoring to the on-screen post instead was tried and did not
+ * help: once the screen is all placeholders, something visible has to move.
  *
  * This one cannot clash with a fix upstream: it only ever adds a call that core
  * itself makes, it runs after core's own check, and `loadPage` increments
@@ -18,7 +30,7 @@ import { extend } from 'flarum/common/extend';
  * viewport-scaled look-ahead upstream would), we return before doing anything.
  * Worst case once core is fixed, this is a redundant no-op.
  */
-const LOOK_AHEAD_VIEWPORTS = 1.5;
+const LOOK_AHEAD_VIEWPORTS = 4;
 
 export default function extendPostStreamLoadAhead() {
     // PostStream is lazy-loaded, so extend it by module path rather than by import.

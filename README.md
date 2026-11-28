@@ -207,13 +207,24 @@ layout shift of roughly 0.9, which on its own is enough to rate the whole page v
 "poor" for CLS.
 
 `js/src/forum/postStreamLoadAhead.js` extends `PostStream#loadPostsIfNeeded` (by module
-path, since the component is lazy-loaded) and asks for the same page a viewport and a half
-early. The stream then grows while everything below it is still off screen, and off-screen
-movement does not count as a layout shift. No extra requests are made — the same pages are
-fetched, just sooner.
+path, since the component is lazy-loaded) and asks for the same page four viewports early.
+The stream then grows while everything below it is still off screen, and off-screen
+movement does not count as a layout shift. The same pages are fetched, just sooner — at
+most a reader who stops scrolling leaves one already-requested page unread.
 
 Measured on a mobile viewport (412x823, 4x CPU throttle, 150ms latency) reading a
-40-post-per-load discussion: **CLS 0.897 before, 0.018 after.**
+40-post-per-load discussion: **CLS 0.897 before, 0.018 after** (with the original 1.5-viewport
+look-ahead).
+
+Why four viewports: a reader who *flings* through a long thread on a slow phone overtakes a
+short look-ahead and lands on loading placeholders. When that page arrives, the placeholders
+above the screen grow to their posts' real height, and core's `anchorScroll` — which holds
+the top of the stream still rather than what is on screen — undoes the browser's own scroll
+anchoring, so the reader is thrown back several posts (a shift of up to 1.0, caught on a
+real Android phone). In a fling probe (360x724, 600ms latency), going from 1.5 to 4
+viewports cut the total shift from 2.15 to 0.65 on one thread and from 3.1–4.0 to 1.08 on
+another; 6 and 8 viewports gained nothing more. A single very fast fling that starts before
+any page has been requested can still shift.
 
 Reported upstream as [flarum/framework#5007](https://github.com/flarum/framework/issues/5007).
 This cannot clash with a fix in core: it only adds a call core makes itself, it runs after
