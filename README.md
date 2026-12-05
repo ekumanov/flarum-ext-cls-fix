@@ -226,10 +226,13 @@ viewports cut the total shift from 2.15 to 0.65 on one thread and from 3.1–4.0
 another; 6 and 8 viewports gained nothing more. A single very fast fling that starts before
 any page has been requested can still shift.
 
-Reported upstream as [flarum/framework#5007](https://github.com/flarum/framework/issues/5007).
-This cannot clash with a fix in core: it only adds a call core makes itself, it runs after
-core's own check, and `loadPage` increments `pagesLoading` synchronously — so once core asks
-for the page first, this becomes a no-op.
+Reported upstream as [flarum/framework#5007](https://github.com/flarum/framework/issues/5007)
+and fixed in Flarum 2.1 by [flarum/framework#5645](https://github.com/flarum/framework/pull/5645).
+Core's look-ahead is also four viewports, but it only loads in the direction the reader
+scrolls, not while a jump is settling, and not when the load would unload posts near the
+screen. Our unconditional call would get around those guards, so on a core that has the fix
+(detected by `PostStreamState#startAfterLoadingNext`, added in that PR) this file does
+nothing. On Flarum 2.0 it works as described above.
 
 ### Keeping loaded posts in the stream
 
@@ -258,6 +261,17 @@ fixes #5008 — by dropping the trim, by making it shift-free, or by changing th
 
 Measured on a mobile viewport reading an 85-post discussion end to end, against
 Flarum 2.0.0-rc.8: **CLS 1.018 before, 0.018 after.**
+
+Flarum 2.1 (#5645) moved the trim decision into `PostStreamState#startAfterLoadingNext()`,
+which `_loadNext` calls and which core's look-ahead asks before loading early ("would this
+unload posts near the screen?"). On such a core the check runs core's `_loadNext` with core's
+own `startAfterLoadingNext` on the stubs, and the override answers `startAfterLoadingNext`
+too: below the cap nothing is unloaded, so it returns `visibleStart`, and core's look-ahead
+loads early knowing that. #5008 is still open in 2.1, so the override is still needed there.
+Measured against 2.1.0-beta.3 at 360x724: an 85-post read **1.000 → 0.002**, reading deep in
+a 752-post thread **1.000 → 0.000**, fling with 600 ms latency **1.195 → 0.281** (what is
+left is placeholders turning into posts, which is core's own). Opening a deep link still
+fetches no extra pages.
 
 ### Client-side reporter
 

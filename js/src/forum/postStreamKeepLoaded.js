@@ -16,6 +16,12 @@ import coreTrimMatches from './util/coreTrimMatches';
  * implementation still matches the one we copied — see `coreTrimMatches`. When
  * #5008 is fixed upstream, the check fails and this file quietly does nothing,
  * leaving core's fix in charge.
+ *
+ * Flarum 2.1 (flarum/framework#5645) moved the trim decision into
+ * `startAfterLoadingNext()`, which `_loadNext` uses and which
+ * `PostStream#loadPostsIfNeeded` asks before loading early ("would this unload
+ * posts near the screen?"). On such a core we answer it too, so core's
+ * look-ahead knows that nothing will be unloaded.
  */
 const MAX_LOADED_POSTS = 200;
 
@@ -29,6 +35,10 @@ function loadNextWithoutUnloading() {
     this.loadPage(start, end);
 }
 
+function overCap(state) {
+    return state.visibleEnd - state.visibleStart + state.constructor.loadCount > MAX_LOADED_POSTS;
+}
+
 export default function extendPostStreamKeepLoaded() {
     // PostStreamState is lazy-loaded. The override has to land on the prototype
     // before a stream is constructed, because the constructor throttle-binds
@@ -36,21 +46,28 @@ export default function extendPostStreamKeepLoaded() {
     flarum.reg.onLoad('core', 'forum/states/PostStreamState', (PostStreamState) => {
         const proto = PostStreamState && PostStreamState.prototype;
         const original = proto && proto._loadNext;
+        const originalStartAfter = proto && typeof proto.startAfterLoadingNext === 'function' ? proto.startAfterLoadingNext : null;
 
-        if (!coreTrimMatches(original, loadNextWithoutUnloading, PostStreamState.loadCount)) {
+        const helpers = originalStartAfter ? { startAfterLoadingNext: originalStartAfter } : {};
+
+        if (!coreTrimMatches(original, loadNextWithoutUnloading, PostStreamState.loadCount, helpers)) {
             // Core no longer trims the way we compensate for. Leave it alone.
             return;
         }
 
         proto._loadNext = function () {
-            const loadCount = this.constructor.loadCount;
-
             // Too much in the DOM already — let core trim, jump and all.
-            if (this.visibleEnd - this.visibleStart + loadCount > MAX_LOADED_POSTS) {
+            if (overCap(this)) {
                 return original.call(this);
             }
 
             return loadNextWithoutUnloading.call(this);
         };
+
+        if (originalStartAfter) {
+            proto.startAfterLoadingNext = function () {
+                return overCap(this) ? originalStartAfter.call(this) : this.visibleStart;
+            };
+        }
     });
 }

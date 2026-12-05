@@ -24,11 +24,12 @@ import { extend } from 'flarum/common/extend';
  * nothing more. Anchoring to the on-screen post instead was tried and did not
  * help: once the screen is all placeholders, something visible has to move.
  *
- * This one cannot clash with a fix upstream: it only ever adds a call that core
- * itself makes, it runs after core's own check, and `loadPage` increments
- * `pagesLoading` synchronously — so if core asks for the page first (which a
- * viewport-scaled look-ahead upstream would), we return before doing anything.
- * Worst case once core is fixed, this is a redundant no-op.
+ * Core fixed this upstream in flarum/framework#5645 (Flarum 2.1): it looks four
+ * viewports ahead too, but only in the direction the reader scrolls, not while
+ * a jump is settling, and not when the load would unload posts near the
+ * screen. Our unconditional call would get around both guards, so on a core
+ * that has the fix we stand down. `startAfterLoadingNext` arrived with #5645
+ * and is how we tell.
  */
 const LOOK_AHEAD_VIEWPORTS = 4;
 
@@ -37,7 +38,8 @@ export default function extendPostStreamLoadAhead() {
     extend('flarum/forum/components/PostStream', 'loadPostsIfNeeded', function () {
         const stream = this.stream;
 
-        if (!stream || stream.paused || stream.pagesLoading) return;
+        if (!stream || typeof stream.startAfterLoadingNext === 'function') return;
+        if (stream.paused || stream.pagesLoading) return;
         if (typeof stream.count !== 'function' || stream.visibleEnd >= stream.count()) return;
 
         const last = this.element && this.element.querySelector('.PostStream-item[data-index="' + (stream.visibleEnd - 1) + '"]');
