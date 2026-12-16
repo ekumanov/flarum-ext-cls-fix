@@ -58,7 +58,9 @@ class ReportDimensionsControllerTest extends TestCase
     {
         $response = $this->postReport(self::URL, 800, 600, null);
 
-        $this->assertEquals(403, $response->getStatusCode());
+        // Core 2.0 stable refuses the guest at the CSRF check (400) before
+        // the controller's own 403; either way nothing may be stored.
+        $this->assertContains($response->getStatusCode(), [400, 403]);
         $this->assertSame(0, $this->rowCount());
     }
 
@@ -168,6 +170,40 @@ class ReportDimensionsControllerTest extends TestCase
 
         $strikes = (int) $this->cache()->get('cls_fix.susp.2', 0);
         $this->assertSame(0, $strikes);
+    }
+
+    #[Test]
+    public function confirmations_within_tolerance_do_not_move_the_stored_value(): void
+    {
+        $this->postReport(self::URL, 800, 600, 2);
+
+        // Each report is within 2 px of the one before; rewriting on every
+        // confirmation would walk the reference to 806x606.
+        foreach ([[802, 602], [804, 604], [806, 606]] as [$w, $h]) {
+            $this->assertEquals(204, $this->postReport(self::URL, $w, $h, 2)->getStatusCode());
+        }
+
+        $row = $this->database()->table('cls_fix_image_dimensions')->first();
+        $this->assertSame(800, (int) $row->width);
+        $this->assertSame(600, (int) $row->height);
+    }
+
+    #[Test]
+    public function a_first_report_that_lost_the_race_keeps_the_winner(): void
+    {
+        // Another request stored its first measurement after this one found
+        // the cache empty: simulate it with a row the (cold) cache never saw.
+        $this->app();
+        $this->database()->table('cls_fix_image_dimensions')->insert([
+            'url_hash' => hash('sha256', self::URL), 'url' => self::URL, 'width' => 640, 'height' => 480,
+        ]);
+        $dimensions = $this->app()->getContainer()->make(\Ekumanov\ClsFix\ImageDimensions::class);
+
+        $dimensions->putFirst(self::URL, 800, 600);
+
+        $row = $this->database()->table('cls_fix_image_dimensions')->first();
+        $this->assertSame(640, (int) $row->width);
+        $this->assertSame(['width' => 640, 'height' => 480], $dimensions->get(self::URL));
     }
 
     #[Test]

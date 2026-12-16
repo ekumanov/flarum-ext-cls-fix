@@ -113,6 +113,34 @@ class ImageDimensions
         );
     }
 
+    /**
+     * Store the first accepted measurement only. An existing row (a
+     * concurrent first report, or a cold cache over a stored value) wins and
+     * is what gets cached.
+     */
+    public function putFirst(string $url, int $width, int $height): void
+    {
+        $hash = self::hash($url);
+
+        $this->db->table(self::TABLE)->insertOrIgnore([
+            'url_hash' => $hash,
+            'url' => $url,
+            'width' => $width,
+            'height' => $height,
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $row = $this->db->table(self::TABLE)->where('url_hash', $hash)->first(['width', 'height']);
+
+        if ($row && $row->width !== null && $row->height !== null) {
+            $this->cache->put(
+                self::CACHE_PREFIX . $hash,
+                ['width' => (int) $row->width, 'height' => (int) $row->height],
+                self::CACHE_TTL_HIT,
+            );
+        }
+    }
+
     private static function hash(string $url): string
     {
         return hash('sha256', $url);

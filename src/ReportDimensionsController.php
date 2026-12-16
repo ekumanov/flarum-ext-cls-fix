@@ -111,25 +111,42 @@ class ReportDimensionsController implements RequestHandlerInterface
         //    user can't flip them — only admins (or matching reports) get to
         //    update. Returns 204 silently on rejected updates so a probing
         //    client can't tell which value is "locked".
+        // An admin's report is a deliberate correction: it always writes.
+        if ($actor->isAdmin()) {
+            $this->dimensions->put($url, $width, $height);
+
+            return new EmptyResponse(204);
+        }
+
         $existing = $this->dimensions->get($url);
+
         if ($existing !== null) {
             $matches = abs($existing['width'] - $width) <= self::TOLERANCE_PX
                 && abs($existing['height'] - $height) <= self::TOLERANCE_PX;
-            if (! $matches && ! $actor->isAdmin()) {
-                // 5) Auto-mute on repeat strikes. Increment a per-user
-                //    counter; cross the threshold and the account's rate-limit
-                //    budget is filled to mute them for an hour.
-                $strikeKey = 'cls_fix.susp.' . $actor->id;
-                $strikes = (int) $this->cache->get($strikeKey, 0) + 1;
-                $this->cache->put($strikeKey, $strikes, self::STRIKE_WINDOW);
-                if ($strikes >= self::STRIKE_THRESHOLD) {
-                    $this->cache->put($rlKey, PHP_INT_MAX, self::MUTE_DURATION);
-                }
+
+            // A confirmation within tolerance keeps the stored value: rewriting
+            // it would let successive rounding differences walk the reference
+            // away from the first accepted measurement.
+            if ($matches) {
                 return new EmptyResponse(204);
             }
+
+            // 5) Auto-mute on repeat strikes. Increment a per-user counter;
+            //    cross the threshold and the account's rate-limit budget is
+            //    filled to mute them for an hour.
+            $strikeKey = 'cls_fix.susp.' . $actor->id;
+            $strikes = (int) $this->cache->get($strikeKey, 0) + 1;
+            $this->cache->put($strikeKey, $strikes, self::STRIKE_WINDOW);
+            if ($strikes >= self::STRIKE_THRESHOLD) {
+                $this->cache->put($rlKey, PHP_INT_MAX, self::MUTE_DURATION);
+            }
+
+            return new EmptyResponse(204);
         }
 
-        $this->dimensions->put($url, $width, $height);
+        // First report. Two can race past the empty lookup above; the first
+        // insert wins and the loser adopts the stored value instead of failing.
+        $this->dimensions->putFirst($url, $width, $height);
 
         return new EmptyResponse(204);
     }
