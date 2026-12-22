@@ -1,3 +1,4 @@
+import app from 'flarum/forum/app';
 import { extend } from 'flarum/common/extend';
 
 /**
@@ -24,26 +25,53 @@ export default function extendPostStreamLoadBehind() {
     extend('flarum/forum/components/PostStream', 'beginSettling', function () {
         const target = this.settlingTarget;
 
-        setTimeout(() => {
-            // Core holds the post in place until the reader does something, so
-            // while it still holds this one, nobody has touched the page.
-            if (this.settling && this.settlingTarget === target && !document.hidden) loadBehind(this);
-        }, LEFT_ALONE_FOR);
+        // Core holds the post in place until the reader does something, so while
+        // it still holds this one, nobody has touched the page.
+        const leftAlone = () => this.settling && this.settlingTarget === target && !document.hidden;
+
+        setTimeout(() => leftAlone() && loadBehind(this, leftAlone), LEFT_ALONE_FOR);
     });
 }
 
-function loadBehind({ stream, element }) {
-    // Before #5645 core only loads near the edge, not on the first scroll.
-    if (typeof stream.endAfterLoadingPrevious !== 'function') return;
+/**
+ * Fetch the posts first, and have core add them once they are here. Core's own
+ * load adds placeholders before it asks, and if the request fails it shows an
+ * error and never asks for those posts again. That is fair after a scroll, but
+ * not when the reader did nothing.
+ */
+function loadBehind(postStream, leftAlone) {
+    const { stream } = postStream;
 
-    if (stream.paused || stream.pagesLoading || stream.visibleStart <= 0 || stream.visibleEnd < stream.count()) return;
+    if (!shouldLoad(postStream)) return;
+
+    const ids = stream.discussion
+        .postIds()
+        .slice(Math.max(0, stream.visibleStart - stream.constructor.loadCount), stream.visibleStart)
+        .filter((id) => !stream.loadedPost(id));
+
+    const fetched = ids.length ? app.store.find('posts', ids, {}, { errorHandler: () => {} }) : Promise.resolve();
+
+    fetched.then(
+        (posts = []) => {
+            // As core does after its own load, or it asks for some of them again.
+            posts.forEach((post) => stream.constructor.completeness?.set(post, true));
+
+            if (leftAlone() && shouldLoad(postStream)) stream.loadPrevious();
+        },
+        () => {} // Core asks again when the reader scrolls up.
+    );
+}
+
+function shouldLoad({ stream, element }) {
+    // Before #5645 core only loads near the edge, not on the first scroll.
+    if (typeof stream.endAfterLoadingPrevious !== 'function') return false;
+
+    if (stream.paused || stream.pagesLoading || stream.visibleStart <= 0 || stream.visibleEnd < stream.count()) return false;
 
     // Never unload posts for this.
-    if (stream.endAfterLoadingPrevious() !== stream.visibleEnd) return;
+    if (stream.endAfterLoadingPrevious() !== stream.visibleEnd) return false;
 
     const first = element.querySelector(`.PostStream-item[data-index="${stream.visibleStart}"]`);
 
-    if (!first || first.getBoundingClientRect().top < -WITHIN_VIEWPORTS * window.innerHeight) return;
-
-    stream.loadPrevious();
+    return !!first && first.getBoundingClientRect().top >= -WITHIN_VIEWPORTS * window.innerHeight;
 }
