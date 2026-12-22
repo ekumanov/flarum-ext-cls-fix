@@ -21,6 +21,7 @@ This extension fixes CLS for inline post images by reserving the right amount of
 - **Zero layout shift on inline post images** — every image gets a correctly-sized placeholder before it loads.
 - **No jump when a discussion loads its next page of posts** — the next page is requested early enough that it arrives before the bottom of the stream is on screen.
 - **No jump when you scroll deep into a long discussion** — posts you have already read stay in the DOM instead of being unloaded out from under you.
+- **No jump on iPhone and iPad when earlier posts load** — iOS Safari can lose the scroll correction Flarum makes when they arrive while you are scrolling; it is now made at a moment Safari honours.
 - **Self-healing dimension cache** — the first visitor to a page reports the real image sizes back to your server; everyone after them gets a perfect placeholder.
 - **No configuration** — install, enable, done. No permissions to grant. There is one optional setting, [unwrapped images](#lightbox-and-gallery-extensions-optional-unwrapped-images-mode), which is off by default and only needed if you use a lightbox or gallery extension.
 - **No background workers required** — does not use Flarum's queue or scheduler. Works on any host, including shared hosting.
